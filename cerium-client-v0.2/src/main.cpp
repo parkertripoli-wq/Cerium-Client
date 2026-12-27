@@ -1,4 +1,5 @@
 #include <Geode/Geode.hpp>
+#include <Geode/modify/CCScheduler.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/GJGarageLayer.hpp>
 #include <Geode/modify/MenuLayer.hpp>
@@ -21,7 +22,7 @@
 
 using namespace geode::prelude;
 
-static char const* kVersion = "v1.0.0";
+static char const* kVersion = "v1.0.2";
 static char const* kVersionUrl =
     "https://github.com/parkertripoli-wq/Cerium-Client-Download/raw/refs/heads/main/version.txt";
 static char const* kPackageUrl =
@@ -96,7 +97,7 @@ struct Hack {
     int tab;
 };
 static constexpr Hack HACKS[] = {
-    {"noclip", "Noclip", "Pass through spikes. Safe mode turns on.", 0},
+    {"noclip", "Noclip", "Pass through spikes. Safe mode turns on.", 6},
     {"no-death", "No Death Effect", "Hides the death explosion.", 0},
     {"no-trail", "No Trail", "Removes the icon trail.", 0},
     {"no-wave", "Hide Wave Trail", "Hides the wave line.", 0},
@@ -141,13 +142,24 @@ static constexpr Hack HACKS[] = {
     {"stepper", "Frame Stepper", "Freezes the level. V moves one step.", 4},
     {"indicator", "Cheat Indicator", "Green is clean, red means cheats.", 2},
     {"death-boxes", "Hitboxes On Death", "Shows hitboxes when you die.", 1},
-    {"acc-limit", "Accuracy Limit", "Restarts noclip below your accuracy.", 4},
-    {"death-limit", "Death Limit", "Restarts noclip after too many deaths.", 4},
+    {"acc-limit", "Accuracy Limit", "Restarts noclip below your accuracy.", 6},
+    {"death-limit", "Death Limit", "Restarts noclip after too many deaths.", 6},
     {"solid-wave", "Solid Wave Trail", "Makes the wave trail solid.", 1},
     {"instant-mirror", "Instant Mirror", "Mirror portals flip instantly.", 1},
+    {"hit-tint", "Hit Tint", "Screen stays red while inside an obstacle.", 6},
+    {"hit-red", "Red Icon On Hit", "Icon turns red while inside an obstacle.", 6},
+    {"nc-best", "Best Accuracy", "Best noclip accuracy this session.", 6},
+    {"nc-grade", "Accuracy Grade", "Letter grade for your run.", 6},
+    {"nc-first", "First Death", "Where your run would have ended.", 6},
+    {"nc-last", "Last Death", "Percent of your latest would-be death.", 6},
+    {"nc-clean", "Clean Streak", "Seconds since you last hit something.", 6},
+    {"nc-frames", "Hit Frames", "Frames spent inside obstacles.", 6},
+    {"p1-dies", "Player 1 Can Die", "Noclip skips player 1.", 6},
+    {"p2-dies", "Player 2 Can Die", "Noclip skips player 2.", 6},
+    {"nc-from", "Noclip From Percent", "Noclip starts at the percent in its gear.", 6},
     {"autoclicker", "Autoclicker", "Clicks for you. Set hold and release times.", 4},
     {"auto-practice", "Auto Practice", "Levels start in practice mode.", 4},
-    {"flash", "Noclip Flash", "Red flash on a would-be death.", 4},
+    {"flash", "Noclip Flash", "Red flash on a would-be death.", 6},
     {"level-name", "Level Name", "Shows the level name.", 2},
     {"level-id", "Level ID", "Shows the level ID.", 2},
     {"frames", "Step Counter", "Physics steps this attempt.", 2},
@@ -170,8 +182,8 @@ static constexpr Hack HACKS[] = {
     {"clock", "Clock", "The clock on your computer.", 2},
     {"session", "Session Time", "Time since Cerium opened.", 2},
     {"attempt-time", "Attempt Time", "Seconds in this attempt.", 2},
-    {"hits", "Noclip Deaths", "Times you would have died.", 2},
-    {"accuracy", "Noclip Accuracy", "How clean the noclip run is.", 2},
+    {"hits", "Noclip Deaths", "Times you would have died.", 6},
+    {"accuracy", "Noclip Accuracy", "How clean the noclip run is.", 6},
     {"jumps", "Jumps", "Jumps this attempt.", 2},
     {"deaths", "Deaths", "Deaths this session.", 2},
     {"show-speed", "Speed", "Shows the speed multiplier.", 2},
@@ -646,7 +658,7 @@ static CCSprite* logo(float size) {
     return s;
 }
 static CCNode* icon(std::string const& id, int tab) {
-    char const* frame = tab == 0 ? "player_01_001.png" : tab == 1 ? "spike_01_001.png" : tab == 2 ? "GJ_timeIcon_001.png" : "GJ_practiceBtn_001.png";
+    char const* frame = tab == 6 ? "spike_01_001.png" : tab == 0 ? "player_01_001.png" : tab == 1 ? "spike_01_001.png" : tab == 2 ? "GJ_timeIcon_001.png" : "GJ_practiceBtn_001.png";
     if (id == "noclip" || id == "hitboxes") frame = "spike_01_001.png";
     if (id == "death-map" || id == "no-death" || id == "hits" || id == "deaths") frame = "miniSkull_001.png";
     if (id == "accuracy" || id == "best" || id == "accurate") frame = "GJ_starsIcon_001.png";
@@ -682,6 +694,12 @@ class HackPopup : public GlassPopup {
             add("-", 40, 30, 30, [k, v] { Mod::get()->setSavedValue<int>(k, std::max(1, v - 1)); });
             add(fmt::format("Limit {}", v), 130, 30, 130, [] {});
             add("+", 220, 30, 30, [k, v] { Mod::get()->setSavedValue<int>(k, std::min(100, v + 1)); });
+        }
+        if (hid == "nc-from") {
+            int v = Mod::get()->getSavedValue<int>("nc-start", 50);
+            add("-", 40, 30, 30, [v] { Mod::get()->setSavedValue<int>("nc-start", std::max(0, v - 5)); });
+            add(fmt::format("From {}%", v), 130, 30, 130, [] {});
+            add("+", 220, 30, 30, [v] { Mod::get()->setSavedValue<int>("nc-start", std::min(95, v + 5)); });
         }
         if (hid != "autoclicker") return;
         int i = 0;
@@ -788,11 +806,11 @@ class Cerium : public GlassPopup {
         if (tab != m_tab) m_skip = 0;
         m_tab = tab;
         m_page->removeAllChildren();
-        char const* tabs[7] = {"Home", "Player", "Level", "HUD", "Bot", "Misc", "Settings"};
-        int ids[7] = {-1, 0, 1, 2, 3, 4, 5};
-        for (int i = 0; i < 7; i++) {
+        char const* tabs[8] = {"Home", "Noclip", "Player", "Level", "HUD", "Bot", "Misc", "Settings"};
+        int ids[8] = {-1, 6, 0, 1, 2, 3, 4, 5};
+        for (int i = 0; i < 8; i++) {
             int t = ids[i];
-            add(pill(tabs[i], 66, 24, t == tab && m_query.empty()), 44, 208.f - i * 30, [this, t] { m_query.clear(); m_tab = t; m_skip = 0; });
+            add(pill(tabs[i], 66, 22, t == tab && m_query.empty()), 44, 208.f - i * 26, [this, t] { m_query.clear(); m_tab = t; m_skip = 0; });
         }
         if (m_query.empty() && tab == 5) return settings();
         if (m_query.empty() && tab == 3) {
@@ -1089,6 +1107,9 @@ class $modify(CePlay, PlayLayer) {
         CCDrawNode* fx = nullptr;
         CCDrawNode* crumbs = nullptr;
         int tick = 0;
+        float lastHit = 0;
+        ccColor3B first = {255, 255, 255}, second = {255, 255, 255};
+        bool painted = false, barHidden = false, pctHidden = false;
         std::vector<GameObject*> starts;
         int startIndex = -1;
         bool limitHit = false;
@@ -1134,6 +1155,10 @@ class $modify(CePlay, PlayLayer) {
         this->addChild(badge, 1001);
         m_fields->badge = badge;
         if (level) loadMacro(level->m_levelID.value());
+        if (m_player1) {
+            m_fields->first = m_player1->getColor();
+            m_fields->second = m_player1->m_playerColor2;
+        }
         if (on("auto-practice")) queueInMainThread([self = Ref(this)] { if (self->getParent()) self->togglePracticeMode(true); });
         return true;
     }
@@ -1166,6 +1191,7 @@ class $modify(CePlay, PlayLayer) {
         if (f->map) f->map->clear();
         if (f->crumbs) f->crumbs->clear();
         f->limitHit = false;
+        f->lastHit = 0;
         if (m_attemptLabel) m_attemptLabel->setVisible(!on("hide-attempts"));
         f->look = 0;
     }
@@ -1190,15 +1216,6 @@ class $modify(CePlay, PlayLayer) {
         PlayLayer::postUpdate(dt);
         auto f = m_fields.self();
         f->attempt += dt;
-        static float acc = 0;
-        static int frames = 0;
-        acc += dt;
-        frames++;
-        if (acc >= 0.5f) {
-            s_fps = (int)(frames / acc);
-            acc = 0;
-            frames = 0;
-        }
         if (f->hit && !f->was) {
             f->hits++;
             f->at.push_back((int)this->getCurrentPercent());
@@ -1382,6 +1399,16 @@ class $modify(CePlay, PlayLayer) {
             f->limitHit = true;
             queueInMainThread([self = Ref(this)] { if (self->getParent()) self->resetLevel(); });
         }
+        bool paint = on("rainbow") || on("rainbow2") || on("icon-teal") || on("icon-white") || on("icon-black") || on("trim-teal") || on("trim-white");
+        if (m_player1 && !paint && f->painted) {
+            m_player1->setColor(f->first);
+            m_player1->setSecondColor(f->second);
+        }
+        f->painted = paint;
+        if (m_progressBar && !on("hide-bar") && f->barHidden) m_progressBar->setVisible(true);
+        f->barHidden = on("hide-bar");
+        if (m_percentageLabel && !on("hide-percent") && f->pctHidden) m_percentageLabel->setVisible(true);
+        f->pctHidden = on("hide-percent");
         if (f->fx) {
             f->fx->clear();
             auto win = CCDirector::get()->getWinSize();
@@ -1390,6 +1417,7 @@ class $modify(CePlay, PlayLayer) {
                 f->fx->drawPolygon(v, 4, c, 0, c);
             };
             auto full = [&](ccColor4F c) { box(0, 0, win.width, win.height, c); };
+            if (on("hit-tint") && f->was) full({1, 0, 0.1f, 0.28f});
             if (on("night")) full({0, 0, 0, 0.45f});
             if (on("teal-tint")) full({0, 0.6f, 0.55f, 0.18f});
             if (on("warm")) full({0.9f, 0.45f, 0, 0.16f});
@@ -1404,6 +1432,25 @@ class $modify(CePlay, PlayLayer) {
             if (on("bottom-bar")) box(0, 0, win.width * part, 3, teal);
             if (on("side-bar")) box(0, 0, 3, win.height * part, teal);
             if (on("indicator")) box(win.width - 14, win.height - 14, 8, 8, cheating() || s_cheated ? ccColor4F{1, .2f, .25f, 1} : ccColor4F{.2f, 1, .4f, 1});
+        }
+        if (f->was) f->lastHit = f->attempt;
+        if (on("noclip")) {
+            float clean = 100.f * (1.f - (float)f->bad / std::max(1, f->frames));
+            static float best = 0;
+            if (f->frames > 240) best = std::max(best, clean);
+            if (on("nc-best")) s += fmt::format("Best accuracy {:.1f}%\n", best);
+            if (on("nc-grade")) s += fmt::format("Grade {}\n", clean >= 99.9f ? "S" : clean >= 97 ? "A" : clean >= 92 ? "B" : clean >= 85 ? "C" : "D");
+            if (on("nc-first") && !f->at.empty()) s += fmt::format("First death {}%\n", f->at.front());
+            if (on("nc-last") && !f->at.empty()) s += fmt::format("Last death {}%\n", f->at.back());
+            if (on("nc-clean")) s += fmt::format("Clean {:.1f}s\n", f->attempt - f->lastHit);
+            if (on("nc-frames")) s += fmt::format("Hit frames {}\n", f->bad);
+        }
+        if (m_player1) {
+            static bool wasRed = false;
+            bool red = on("hit-red") && f->was;
+            if (red) m_player1->setColor({255, 40, 60});
+            else if (wasRed) m_player1->setColor(f->first);
+            wasRed = red;
         }
         if (blockSave()) s += "Safe mode\n";
         int corner = Mod::get()->getSavedValue<int>("label-corner") % 4;
@@ -1439,7 +1486,9 @@ class $modify(CePlay, PlayLayer) {
             }
             return;
         }
-        if (on("noclip") && object != m_anticheatSpike) {
+        bool canDie = (on("p1-dies") && player == m_player1) || (on("p2-dies") && player == m_player2) ||
+            (on("nc-from") && this->getCurrentPercent() < Mod::get()->getSavedValue<int>("nc-start", 50));
+        if (on("noclip") && !canDie && object != m_anticheatSpike) {
             m_fields->hit = true;
             return;
         }
@@ -1503,16 +1552,6 @@ class $modify(PlayerObject) {
     }
 };
 class $modify(GJBaseGameLayer) {
-    void update(float dt) {
-        if (PlayLayer::get() && static_cast<GJBaseGameLayer*>(PlayLayer::get()) == this) {
-            if (on("stepper")) {
-                if (!s_stepNow) return;
-                s_stepNow = false;
-                dt = 1.f / 240.f;
-            } else dt *= on("auto-bot") ? std::clamp(speed(), 1.5f, 2.f) : speed();
-        }
-        GJBaseGameLayer::update(dt);
-    }
     void handleButton(bool down, int button, bool p1) {
         if (PlayLayer::get() && on("bot-record") && !s_botPress && !on("bot-play")) {
             float x = m_player1 ? m_player1->getPositionX() : 0.f;
@@ -1527,6 +1566,28 @@ class $modify(GJBaseGameLayer) {
         if (on("no-mirror")) flip = false;
         if (on("instant-mirror")) instant = true;
         GJBaseGameLayer::toggleFlipped(flip, instant);
+    }
+};
+class $modify(CCScheduler) {
+    void update(float dt) {
+        static float acc = 0;
+        static int frames = 0;
+        acc += dt;
+        frames++;
+        if (acc >= 0.5f) {
+            s_fps = (int)(frames / acc);
+            acc = 0;
+            frames = 0;
+        }
+        auto pl = PlayLayer::get();
+        bool menu = Cerium::s_open && Cerium::s_open->getParent();
+        if (pl && !pl->m_isPaused && !menu) {
+            if (on("stepper")) {
+                dt = s_stepNow ? 1.f / 240.f : 0.f;
+                s_stepNow = false;
+            } else dt *= on("auto-bot") ? std::clamp(speed(), 1.5f, 2.f) : speed();
+        }
+        CCScheduler::update(dt);
     }
 };
 $execute {
