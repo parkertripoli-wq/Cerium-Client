@@ -1,0 +1,9 @@
+{
+  "geode": "6.1.0",
+  "gd": { "win": "2.2091", "android": "2.2091" },
+  "version": "v0.2.0",
+  "id": "yourname.cerium",
+  "name": "Cerium Client",
+  "developer": "YourName",
+  "description": "Glass mod menu with T-Edit texture editor."
+}
