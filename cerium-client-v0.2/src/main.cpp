@@ -224,6 +224,30 @@ static void applySaved() {
     }
 }
 
+// loads every sprite sheet so T-Edit can list all textures
+static void loadAllSheets() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    std::error_code ec;
+    auto root = toStd(std::string(dirs::getGameDir().string())) / "Resources";
+    for (auto dir : {std::string(""), std::string("icons/")}) {
+        for (auto& e : std::filesystem::directory_iterator(root / dir, ec)) {
+            auto u = e.path().filename().u8string();
+            std::string n(u.begin(), u.end());
+            auto dot = n.rfind('.');
+            if (dot == std::string::npos || n.find("-hd") != std::string::npos || n.find("-uhd") != std::string::npos) continue;
+            auto ext = n.substr(dot);
+            if (ext == ".plist" && (!dir.empty() || n.find("Sheet") != std::string::npos))
+                CCSpriteFrameCache::get()->addSpriteFramesWithFile((dir + n).c_str());
+            else if (ext == ".png" && (n.starts_with("game_bg") || n.starts_with("groundSquare"))) {
+                if (auto t = CCTextureCache::get()->addImage(n.c_str(), false))
+                    CCSpriteFrameCache::get()->addSpriteFrame(CCSpriteFrame::createWithTexture(t, CCRect({0, 0}, t->getContentSize())), n.c_str());
+            }
+        }
+    }
+}
+
 class Editor : public GlassPopup {
     std::string m_name;
     Pixels m_px, m_undo;
