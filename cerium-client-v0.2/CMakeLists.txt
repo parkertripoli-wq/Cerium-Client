@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-project(litemenu VERSION 0.1.0)
+project(cerium VERSION 0.7.0)
 add_library(${PROJECT_NAME} SHARED src/main.cpp)
 if (NOT DEFINED ENV{GEODE_SDK})
   message(FATAL_ERROR "GEODE_SDK is not set")
