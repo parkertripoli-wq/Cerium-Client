@@ -658,7 +658,7 @@ static CCNode* icon(std::string const& id, int tab) {
 class HackPopup : public GlassPopup {
     Hack m_h;
     CCNode* m_body = nullptr;
-    void draw() {
+    void redraw() {
         if (m_body) m_body->removeFromParent();
         m_body = CCMenu::create();
         m_body->setPosition({0, 0});
@@ -666,7 +666,7 @@ class HackPopup : public GlassPopup {
         auto add = [&](std::string const& t, float x, float y, float w, std::function<void()> fn) {
             auto b = CCMenuItemExt::createSpriteExtra(pill(t, w, 24, false), [self = Ref(this), fn](auto) {
                 fn();
-                queueInMainThread([self] { self->draw(); });
+                queueInMainThread([self] { self->redraw(); });
             });
             b->setPosition({x, y});
             m_body->addChild(b);
@@ -697,7 +697,7 @@ class HackPopup : public GlassPopup {
 public:
     static inline HackPopup* s_open = nullptr;
     ~HackPopup() override { if (s_open == this) { s_open = nullptr; s_bindId.clear(); } }
-    void refresh() { draw(); }
+    void refresh() { redraw(); }
     static void open(Hack const& h) {
         auto p = new HackPopup();
         p->m_h = h;
@@ -707,7 +707,7 @@ public:
         l->limitLabelWidth(240, .7f, .2f);
         l->setPosition({130, 135});
         p->m_mainLayer->addChild(l);
-        p->draw();
+        p->redraw();
         s_open = p;
         p->show();
     }
@@ -853,6 +853,30 @@ public:
     }
 };
 
+static auto macroPath(int id) { return Mod::get()->getSaveDir() / fmt::format("macro{}.bin", id); }
+static void setMode(char const* mode) {
+    for (auto k : {"bot-record", "auto-bot", "bot-play"})
+        Mod::get()->setSavedValue<bool>(k, std::string(k) == mode);
+}
+static bool saveMacro(int id) {
+    if (s_macro.empty()) return false;
+    Pixels bytes = {'C', 'E', '0', '7'};
+    auto p = reinterpret_cast<uint8_t const*>(s_macro.data());
+    bytes.insert(bytes.end(), p, p + s_macro.size() * sizeof(Ev));
+    return (bool)file::writeBinary(macroPath(id), bytes);
+}
+static bool loadMacro(int id) {
+    s_macro.clear();
+    auto d = file::readBinary(macroPath(id));
+    if (!d) return false;
+    auto bytes = d.unwrap();
+    if (bytes.size() < 8 || bytes[0] != 'C' || bytes[1] != 'E' || bytes[2] != '0' || bytes[3] != '7') return false;
+    size_t n = (bytes.size() - 4) / sizeof(Ev);
+    s_macro.resize(n);
+    memcpy(s_macro.data(), bytes.data() + 4, n * sizeof(Ev));
+    s_next = 0;
+    return !s_macro.empty();
+}
 static void restartLevel(PlayLayer* pl) {
     if (Cerium::s_open && Cerium::s_open->getParent()) Cerium::s_open->removeFromParent();
     auto pause = CCDirector::get()->getRunningScene()->getChildByType<PauseLayer>(0);
@@ -1156,10 +1180,10 @@ class $modify(CePlay, PlayLayer) {
         std::sort(f->starts.begin(), f->starts.end(), [](GameObject* a, GameObject* b) { return a->getPositionX() < b->getPositionX(); });
         f->startIndex = (f->startIndex + dir + n + 1) % (n + 1);
         // index n means the real start of the level
-        this->setStartPosObject(f->startIndex < n ? static_cast<StartPosObject*>(f->starts[f->startIndex]) : nullptr);
+        this->setActiveStartPosObject(f->startIndex < n ? static_cast<StartPosObject*>(f->starts[f->startIndex]) : nullptr);
         s_cheated = true;
         if (m_isPracticeMode) this->removeAllCheckpoints();
-        this->resetLevel();
+        this->resetLevelFromStart();
         this->startMusic();
     }
     void postUpdate(float dt) {
