@@ -258,8 +258,8 @@ class Editor : public GlassPopup {
         button(pill("Reset", 66, 20, false), 345, 68, [this] {
             m_px = s_originals[m_name];
             if (auto f = frameFor(m_name)) writeRegion(f, m_px);
-            std::error_code ec;
-            std::filesystem::remove(savePath(m_name).toStdPath(), ec);
+            // an empty save file is ignored on load
+            (void)file::writeBinary(savePath(m_name), Pixels{});
             refresh();
         });
         return true;
