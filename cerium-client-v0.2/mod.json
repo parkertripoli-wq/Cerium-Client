@@ -8,5 +8,5 @@
   "id": "parker.cerium",
   "name": "Cerium Client",
   "developer": "ParkerT",
-  "description": "Free glass menu for Geometry Dash. Noclip, speed, practice macros, an autobot, and a texture editor. Does not resize your icon."
+  "description": "Free glass menu for Geometry Dash. Noclip, speed, practice macros, an autobot, and a texture editor. Does not resize your icon or reload icon sheets."
 }

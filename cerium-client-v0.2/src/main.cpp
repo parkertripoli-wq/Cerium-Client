@@ -1,5 +1,7 @@
+#define protected public
 #include <Geode/Geode.hpp>
 #include <Geode/modify/CCKeyboardDispatcher.hpp>
+#undef protected
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/GJGarageLayer.hpp>
 #include <Geode/modify/MenuLayer.hpp>
@@ -228,30 +230,53 @@ static void unbindGL() { ccGLBindTexture2D(0); }
 
 static Pixels readRegion(CCSpriteFrame* f) {
     auto r = region(f);
+    auto tex = f->getTexture();
+    if (!tex) return {};
+    int x = (int)r.origin.x, y = (int)r.origin.y, w = (int)r.size.width, h = (int)r.size.height;
+    int tw = tex->getPixelsWide(), th = tex->getPixelsHigh();
+    if (w < 1 || h < 1 || x < 0 || y < 0 || x + w > tw || y + h > th) return {};
+#ifdef GEODE_IS_WINDOWS
+    std::vector<uint8_t> full((size_t)tw * th * 4);
+    ccGLBindTexture2D(tex->getName());
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, full.data());
+    unbindGL();
+    Pixels out((size_t)w * h * 4);
+    for (int row = 0; row < h; row++) {
+        std::memcpy(out.data() + (size_t)row * w * 4, full.data() + ((size_t)(y + row) * tw + x) * 4, (size_t)w * 4);
+    }
+    return out;
+#else
     float k = CCDirector::get()->getContentScaleFactor();
-    auto s = CCSprite::createWithTexture(
-        f->getTexture(),
-        CCRect(r.origin.x / k, r.origin.y / k, r.size.width / k, r.size.height / k)
-    );
-    s->setAnchorPoint({0, 0});
-    s->setBlendFunc({GL_ONE, GL_ZERO});
-    int pw = (int)ceilf(r.size.width / k), ph = (int)ceilf(r.size.height / k);
-    auto rt = CCRenderTexture::create(pw, ph);
+    auto spr = CCSprite::createWithTexture(tex, CCRect(x / k, y / k, w / k, h / k));
+    if (!spr) return {};
+    spr->setAnchorPoint({0, 0});
+    spr->setBlendFunc({GL_ONE, GL_ZERO});
+    GLint fbo = 0;
+    GLint vp[4] = {0, 0, 0, 0};
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo);
+    glGetIntegerv(GL_VIEWPORT, vp);
+    auto proj = CCDirector::get()->getProjection();
+    auto rt = CCRenderTexture::create(std::max(1, (int)ceilf(w / k)), std::max(1, (int)ceilf(h / k)));
+    if (!rt) return {};
     rt->begin();
-    s->visit();
+    spr->visit();
     rt->end();
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)fbo);
+    glViewport(vp[0], vp[1], vp[2], vp[3]);
+    CCDirector::get()->setProjection(proj);
+    unbindGL();
     auto img = rt->newCCImage();
     Pixels out;
-    int w = (int)r.size.width, h = (int)r.size.height;
     if (img && img->getWidth() >= w && img->getHeight() >= h) {
-        for (int y = img->getHeight() - h; y < img->getHeight(); y++) {
-            auto row = img->getData() + (size_t)y * img->getWidth() * 4;
-            out.insert(out.end(), row, row + w * 4);
+        for (int row = img->getHeight() - h; row < img->getHeight(); row++) {
+            auto src = img->getData() + (size_t)row * img->getWidth() * 4;
+            out.insert(out.end(), src, src + w * 4);
         }
     }
     CC_SAFE_RELEASE(img);
-    unbindGL();
     return out;
+#endif
 }
 static bool writeRegion(CCSpriteFrame* f, Pixels const& px) {
     auto r = region(f);
@@ -293,48 +318,19 @@ static void applySaved() {
             s_applied.insert(name);
             continue;
         }
-        if (!s_originals.contains(name)) {
-            auto orig = readRegion(f);
-            if (!orig.empty()) s_originals[name] = orig;
-        }
         if (writeRegion(f, bytes)) s_applied.insert(name);
     }
 }
 
-static std::string probeFrame(std::filesystem::path const& file) {
-    std::ifstream in(file);
-    if (!in) return {};
-    std::string data((std::istreambuf_iterator<char>(in)), {});
-    auto at = data.find("<key>frames</key>");
-    if (at == std::string::npos) at = 0;
-    auto k = data.find(".png</key>", at);
-    if (k == std::string::npos) return {};
-    auto start = data.rfind("<key>", k);
-    if (start == std::string::npos) return {};
-    start += 5;
-    return data.substr(start, k + 4 - start);
-}
-static void loadMissingSheets() {
-    static bool done = false;
-    if (done) return;
-    done = true;
+static void clearIconEdits() {
     std::error_code ec;
-    auto root = toStd(std::string(dirs::getGameDir().string())) / "Resources";
-    int added = 0;
-    for (auto dir : {std::string(""), std::string("icons/")}) {
-        for (auto& e : std::filesystem::directory_iterator(root / dir, ec)) {
-            if (added >= 48) return;
-            auto u = e.path().filename().u8string();
-            std::string n(u.begin(), u.end());
-            if (!n.ends_with(".plist")) continue;
-            if (n.find("-hd") != std::string::npos || n.find("-uhd") != std::string::npos) continue;
-            auto probe = probeFrame(e.path());
-            if (probe.empty()) continue;
-            if (CCSpriteFrameCache::get()->spriteFrameByName(probe.c_str())) continue;
-            CCSpriteFrameCache::get()->addSpriteFramesWithFile((dir + n).c_str());
-            added++;
-        }
+    auto dir = toStd(std::string(Mod::get()->getSaveDir().string()));
+    for (auto& e : std::filesystem::directory_iterator(dir, ec)) {
+        if (e.path().extension() == ".cer") std::filesystem::remove(e.path(), ec);
     }
+    s_originals.clear();
+    s_applied.clear();
+    say("Icon edits cleared. Restart Geometry Dash.");
 }
 
 class Editor : public GlassPopup {
@@ -424,7 +420,7 @@ class Editor : public GlassPopup {
         if (!f) return false;
         m_px = readRegion(f);
         if (m_px.empty()) return false;
-        if (!s_originals.contains(name)) s_originals[name] = m_px;
+        if (!s_originals.contains(name) || s_originals[name].empty()) s_originals[name] = m_px;
         m_undo = m_px;
         m_w = (int)region(f).size.width;
         m_h = (int)region(f).size.height;
@@ -579,7 +575,6 @@ class Browser : public GlassPopup {
 
 public:
     static void open() {
-        loadMissingSheets();
         applySaved();
         auto p = new Browser();
         if (p->init()) {
@@ -641,6 +636,7 @@ class Cerium : public GlassPopup {
                 else if (on("bot-play")) status = "Playing the saved run.";
             }
             auto label = CCLabelBMFont::create(status.c_str(), "chatFont.fnt");
+            if (!label) label = CCLabelBMFont::create(status.c_str(), "bigFont.fnt");
             label->setScale(0.55f);
             label->setPosition({230, 206});
             m_page->addChild(label);
@@ -690,6 +686,11 @@ class Cerium : public GlassPopup {
             });
             sb->setPosition({240, 94});
             m_page->addChild(sb);
+            auto fix = CCMenuItemExt::createSpriteExtra(pill("Restore icons", 220, 28, false), [](auto) {
+                clearIconEdits();
+            });
+            fix->setPosition({240, 56});
+            m_page->addChild(fix);
             return;
         }
         hint(tab == 0 ? "Player tools. None of these change your size."
@@ -937,8 +938,21 @@ static std::tuple<int, int, int> parseVer(std::string s) {
     while (b < s.size() && (s[b] == ' ' || s[b] == '\n' || s[b] == '\r')) b++;
     if (b && b < s.size() && (s[b] == 'v' || s[b] == 'V')) b++;
     else if (!s.empty() && (s[0] == 'v' || s[0] == 'V')) b = 1;
-    int a = 0, c = 0, d = 0;
-    sscanf(s.c_str() + b, "%d.%d.%d", &a, &c, &d);
+    int a = 0, c = 0, d = 0, idx = 0, cur = 0;
+    bool any = false;
+    int* parts[3] = {&a, &c, &d};
+    for (size_t i = b; i < s.size() && idx < 3; i++) {
+        char ch = s[i];
+        if (ch >= '0' && ch <= '9') {
+            cur = cur * 10 + (ch - '0');
+            any = true;
+        } else if (ch == '.' && any) {
+            *parts[idx++] = cur;
+            cur = 0;
+            any = false;
+        }
+    }
+    if (any && idx < 3) *parts[idx] = cur;
     return {a, c, d};
 }
 static void checkUpdate() {
@@ -1010,6 +1024,7 @@ class $modify(CePlay, PlayLayer) {
         int hits = 0, frames = 0, bad = 0;
         float attempt = 0, hue = 0;
         bool was = false, hit = false, waveForced = false, hitForced = false;
+        int look = 0;
     };
 
     bool init(GJGameLevel* level, bool dontCreateObjects) {
@@ -1069,6 +1084,7 @@ class $modify(CePlay, PlayLayer) {
         f->was = f->hit = false;
         if (f->map) f->map->clear();
         if (m_attemptLabel) m_attemptLabel->setVisible(!on("hide-attempts"));
+        f->look = 0;
     }
     void update(float dt) {
         if (s_inPlayUpdate) {
@@ -1110,10 +1126,17 @@ class $modify(CePlay, PlayLayer) {
         f->was = f->hit;
         f->hit = false;
         if (m_player1 && !m_player1->m_isDead) {
-            bool hide = on("hide-player");
-            if (m_player1->isVisible() == hide) m_player1->setVisible(!hide);
-            GLubyte op = on("ghost") ? 80 : 255;
-            if (m_player1->getOpacity() != op) m_player1->setOpacity(op);
+            int look = on("hide-player") ? 1 : on("ghost") ? 2 : 0;
+            if (look != f->look) {
+                if (look == 0 && f->look != 0) {
+                    m_player1->setVisible(true);
+                    m_player1->setOpacity(255);
+                } else if (look != 0) {
+                    m_player1->setVisible(look != 1);
+                    m_player1->setOpacity(look == 2 ? 80 : 255);
+                }
+                f->look = look;
+            }
             if (on("rainbow") || on("rainbow2")) {
                 f->hue += dt;
                 auto c = [&](float o) {
@@ -1175,9 +1198,15 @@ class $modify(CePlay, PlayLayer) {
         if (on("attempts") && m_level) s += fmt::format("Attempts {}\n", m_level->m_attempts.value());
         if (on("best") && m_level) s += fmt::format("Best {}%\n", m_level->m_normalPercent.value());
         if (on("clock")) {
-            char buf[16];
+            char buf[16] = {};
             auto t = std::time(nullptr);
-            std::strftime(buf, sizeof buf, "%H:%M", std::localtime(&t));
+            std::tm tm{};
+#ifdef GEODE_IS_WINDOWS
+            localtime_s(&tm, &t);
+#else
+            localtime_r(&t, &tm);
+#endif
+            std::strftime(buf, sizeof buf, "%H:%M", &tm);
             s += fmt::format("{}\n", buf);
         }
         if (on("session")) {
