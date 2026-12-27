@@ -138,7 +138,7 @@ static void writeRegion(CCSpriteFrame* f, Pixels const& px) {
     glTexSubImage2D(GL_TEXTURE_2D, 0, r.origin.x, r.origin.y, r.size.width, r.size.height,
         GL_RGBA, GL_UNSIGNED_BYTE, px.data());
 }
-static std::filesystem::path savePath(std::string name) {
+static auto savePath(std::string name) {
     std::replace(name.begin(), name.end(), '/', '_');
     return Mod::get()->getSaveDir() / (name + ".cer");
 }
@@ -183,10 +183,10 @@ class Editor : public GlassPopup {
     }
     void ccTouchMoved(CCTouch* t, CCEvent*) override { paint(t); }
 
-    void load(std::filesystem::path const& path) {
+    void load(std::string const& path) {
         auto f = frameFor(m_name);
         auto img = new CCImage();
-        if (f && img->initWithImageFile(path.string().c_str()) && img->getData()) {
+        if (f && img->initWithImageFile(path.c_str()) && img->getData()) {
             m_undo = m_px;
             bool rot = f->isRotated();
             int w = rot ? m_h : m_w, h = rot ? m_w : m_h;
@@ -244,7 +244,7 @@ class Editor : public GlassPopup {
                 [self](file::PickResult res) {
                     if (!res) return;
                     auto path = res.unwrap();
-                    if (path && self->getParent()) self->load(*path);
+                    if (path && self->getParent()) self->load(std::string(path->string()));
                 });
         });
         button(pill("Undo", 66, 20, false), 345, 116, [this] { std::swap(m_px, m_undo); refresh(); });
@@ -259,7 +259,7 @@ class Editor : public GlassPopup {
             m_px = s_originals[m_name];
             if (auto f = frameFor(m_name)) writeRegion(f, m_px);
             std::error_code ec;
-            std::filesystem::remove(savePath(m_name), ec);
+            std::filesystem::remove(savePath(m_name).toStdPath(), ec);
             refresh();
         });
         return true;
@@ -392,8 +392,8 @@ class $modify(PauseLayer) {
 class $modify(CePlay, PlayLayer) {
     struct Fields { CCLabelBMFont* hud = nullptr; int hits = 0; bool hit = false, was = false; float hue = 0; };
 
-    bool init(GJGameLevel* level, bool replay, bool noObjects) {
-        if (!PlayLayer::init(level, replay, noObjects)) return false;
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
+        if (!PlayLayer::init(level, dontCreateObjects)) return false;
         applySaved();
         auto l = CCLabelBMFont::create("", "bigFont.fnt");
         l->setScale(.3f);
