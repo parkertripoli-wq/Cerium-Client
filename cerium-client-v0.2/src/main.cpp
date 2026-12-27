@@ -22,7 +22,7 @@
 
 using namespace geode::prelude;
 
-static char const* kVersion = "v1.0.2";
+static char const* kVersion = "v1.1.0";
 static char const* kVersionUrl =
     "https://github.com/parkertripoli-wq/Cerium-Client-Download/raw/refs/heads/main/version.txt";
 static char const* kPackageUrl =
@@ -44,6 +44,7 @@ static bool s_held = false;
 static bool s_botDied = false;
 static bool s_failQueued = false;
 static bool s_inPlayUpdate = false;
+static bool s_savedClear = false;
 static std::vector<float> s_clicks;
 static std::vector<char> s_path;
 
@@ -59,15 +60,28 @@ static size_t s_next = 0;
 static bool on(std::string const& k) { return Mod::get()->getSavedValue<bool>(k); }
 static float speed() {
     float s = Mod::get()->getSavedValue<float>("speed");
-    if (s < 0.5f || s > 2.f) return 1.f;
+    if (s < 0.25f || s > 2.f) return 1.f;
     return s;
+}
+static void setSpeed(float s) {
+    if (s < 0.25f) s = 0.25f;
+    if (s > 2.f) s = 2.f;
+    s = std::round(s * 20.f) / 20.f;
+    Mod::get()->setSavedValue<float>("speed", s);
+    if (s != 1.f) s_cheated = true;
+}
+static void noteAccuracy(int frames, int bad) {
+    if (frames < 30) return;
+    float a = 100.f * (1.f - (float)bad / (float)frames);
+    float prev = Mod::get()->getSavedValue<float>("best-acc");
+    if (a > prev) Mod::get()->setSavedValue<float>("best-acc", a);
 }
 static int safeMode() {
     int m = Mod::get()->getSavedValue<int>("safe");
     return m < 0 || m > 2 ? 0 : m;
 }
 static bool cheating() {
-    return on("stepper") || on("startpos") || on("autoclicker") || on("auto-bot") || on("bot-play") || on("bot-record") || on("noclip") || on("hitboxes") ||
+    return on("stepper") || on("startpos") || on("autoclicker") || on("straight-fly") || on("auto-bot") || on("bot-play") || on("bot-record") || on("noclip") || on("hitboxes") ||
         on("no-mirror") || speed() != 1.f;
 }
 static bool blockSave() { return safeMode() == 1 || (safeMode() == 0 && (s_cheated || cheating())); }
@@ -189,6 +203,22 @@ static constexpr Hack HACKS[] = {
     {"show-speed", "Speed", "Shows the speed multiplier.", 2},
     {"show-bot", "Bot Status", "Recording, playing, or solving.", 2},
     {"run-percent", "Run Percent", "Current percent in the corner.", 2},
+    {"straight-fly", "Straight Fly", "Holds a ship, wave, or swing in the gap ahead.", 3},
+    {"bot-record", "Record", "Records this attempt. Stop or finish and it saves.", 3},
+    {"auto-bot", "Autobot", "Tries routes, then saves a clear if it finds one.", 3},
+    {"bot-play", "Play Run", "Plays this level's saved run.", 3},
+    {"bot-delete", "Delete Run", "Deletes only this level's saved run.", 3},
+    {"fast-respawn", "Fast Respawn", "Restarts the moment you die.", 4},
+    {"hide-hud", "Hide HUD Text", "Hides Cerium's corner text.", 4},
+    {"game-speed", "Game Speed", "0.25x to 2x. Tap to step up. Gear sets the number.", 5},
+    {"menu-key", "Menu Key", "Tap, then press the key that opens Cerium.", 5},
+    {"retry-key", "Retry Key", "Tap, then press the key that restarts.", 5},
+    {"safe-pick", "Safe Mode", "Cycles Auto, Always, and Off.", 5},
+    {"theme-pick", "Theme", "Cycles teal, purple, blue, and red.", 5},
+    {"text-size", "HUD Size", "Cycles the corner text size.", 5},
+    {"hud-corner", "HUD Corner", "Cycles which corner the text uses.", 5},
+    {"open-tedit", "T-Edit", "Search a texture, then paint or upload.", 5},
+    {"restore-icons", "Restore Icons", "Clears painted textures. Restart the game after.", 5},
 };
 
 static int theme() { return Mod::get()->getSavedValue<int>("theme"); }
@@ -657,13 +687,64 @@ static CCSprite* logo(float size) {
     s->setScale(size / std::max(1.f, s->getContentWidth()));
     return s;
 }
-static CCNode* icon(std::string const& id, int tab) {
-    char const* frame = tab == 6 ? "spike_01_001.png" : tab == 0 ? "player_01_001.png" : tab == 1 ? "spike_01_001.png" : tab == 2 ? "GJ_timeIcon_001.png" : "GJ_practiceBtn_001.png";
-    if (id == "noclip" || id == "hitboxes") frame = "spike_01_001.png";
-    if (id == "death-map" || id == "no-death" || id == "hits" || id == "deaths") frame = "miniSkull_001.png";
-    if (id == "accuracy" || id == "best" || id == "accurate") frame = "GJ_starsIcon_001.png";
+static char const* frameForHack(std::string const& id) {
+    if (id == "noclip") return "spike_01_001.png";
+    if (id == "accuracy" || id == "nc-best") return "GJ_starsIcon_001.png";
+    if (id == "nc-grade" || id == "best") return "GJ_starBtn_001.png";
+    if (id == "hits" || id == "deaths" || id == "no-death" || id == "death-map" || id == "nc-last") return "miniSkull_001.png";
+    if (id == "death-limit") return "GJ_deleteBtn_001.png";
+    if (id == "acc-limit" || id == "hide-player") return "GJ_lock_001.png";
+    if (id == "flash" || id == "hit-tint") return "GJ_fxOnBtn_001.png";
+    if (id == "hit-red") return "GJ_closeBtn_001.png";
+    if (id == "nc-first" || id == "guide") return "GJ_arrow_01_001.png";
+    if (id == "momentum" || id == "y-speed") return "GJ_arrow_02_001.png";
+    if (id == "nc-clean" || id == "indicator") return "GJ_checkOn_001.png";
+    if (id == "nc-frames" || id == "fps" || id == "clock" || id == "attempt-time" || id == "session") return "GJ_timeIcon_001.png";
+    if (id == "p1-dies" || id == "icon-white" || id == "rainbow") return "player_01_001.png";
+    if (id == "p2-dies" || id == "icon-teal") return "ship_01_001.png";
+    if (id == "nc-from" || id == "instant-mirror" || id == "no-mirror") return "portal_01_front_001.png";
+    if (id == "no-trail" || id == "icon-black") return "player_ball_01_001.png";
+    if (id == "no-wave" || id == "rainbow-wave" || id == "solid-wave") return "dart_01_001.png";
+    if (id == "ghost" || id == "trim-teal") return "bird_01_001.png";
+    if (id == "rainbow2" || id == "trim-white" || id == "pulse") return "robot_01_001.png";
+    if (id == "hitboxes" || id == "death-boxes") return "spike_02_001.png";
+    if (id == "no-shake") return "GJ_pauseBtn_001.png";
+    if (id == "hide-attempts" || id == "attempts") return "GJ_infoIcon_001.png";
+    if (id == "hide-bar" || id == "hide-percent" || id == "accurate") return "GJ_completesIcon_001.png";
+    if (id == "startpos") return "checkpoint_01_001.png";
+    if (id == "stepper") return "GJ_pauseBtn_001.png";
+    if (id == "autoclicker" || id == "cps" || id == "peak-cps" || id == "total-clicks" || id == "jumps") return "GJ_playBtn2_001.png";
+    if (id == "auto-practice" || id == "practice-best" || id == "r-restart") return "GJ_practiceBtn_001.png";
+    if (id == "straight-fly") return "ship_01_001.png";
+    if (id == "bot-record") return "GJ_playBtn_001.png";
+    if (id == "auto-bot") return "robot_01_001.png";
+    if (id == "bot-play") return "GJ_replayBtn_001.png";
+    if (id == "bot-delete" || id == "restore-icons") return "GJ_deleteBtn_001.png";
+    if (id == "fast-respawn") return "GJ_replayBtn_001.png";
+    if (id == "game-speed" || id == "show-speed") return "portal_02_front_001.png";
+    if (id == "menu-key" || id == "retry-key") return "GJ_optionsBtn_001.png";
+    if (id == "safe-pick") return "GJ_lockGray_001.png";
+    if (id == "theme-pick" || id == "night" || id == "teal-tint" || id == "warm" || id == "red-tint") return "GJ_paintBtn_001.png";
+    if (id == "text-size" || id == "hide-hud") return "GJ_editBtn_001.png";
+    if (id == "hud-corner") return "GJ_arrow_03_001.png";
+    if (id == "open-tedit") return "GJ_editBtn_001.png";
+    if (id == "show-bot" || id == "run-percent" || id == "remaining") return "GJ_sMagicIcon_001.png";
+    if (id == "level-name" || id == "level-id" || id == "creator") return "GJ_infoIcon_001.png";
+    if (id == "stars") return "GJ_starsIcon_001.png";
+    if (id == "mode" || id == "gravity") return "swing_01_001.png";
+    if (id == "pos-x" || id == "pos-y") return "GJ_arrow_01_001.png";
+    if (id == "objects" || id == "frames") return "GJ_hammerIcon_001.png";
+    if (id == "date") return "GJ_timeIcon_001.png";
+    if (id == "crumbs" || id == "height-line") return "GJ_downloadsIcon_001.png";
+    if (id == "cinema" || id == "center-line" || id == "crosshair" || id == "grid") return "GJ_square01.png";
+    if (id == "top-bar" || id == "bottom-bar" || id == "side-bar") return "GJ_longBtn01_001.png";
+    return "GJ_infoIcon_001.png";
+}
+static CCNode* icon(std::string const& id, int) {
+    char const* frame = frameForHack(id);
     auto s = CCSpriteFrameCache::get()->spriteFrameByName(frame) ? CCSprite::createWithSpriteFrameName(frame) : logo(28);
-    s->setScale(28 / std::max({1.f, s->getContentWidth(), s->getContentHeight()}));
+    if (!s) s = logo(28);
+    s->setScale(28.f / std::max({1.f, s->getContentWidth(), s->getContentHeight()}));
     return s;
 }
 
@@ -701,6 +782,11 @@ class HackPopup : public GlassPopup {
             add(fmt::format("From {}%", v), 130, 30, 130, [] {});
             add("+", 220, 30, 30, [v] { Mod::get()->setSavedValue<int>("nc-start", std::min(95, v + 5)); });
         }
+        if (hid == "game-speed") {
+            add("-", 48, 30, 36, [] { setSpeed(speed() - 0.05f); });
+            add(fmt::format("{:.2f}x", speed()), 130, 30, 90, [] { setSpeed(1.f); });
+            add("+", 212, 30, 36, [] { setSpeed(speed() + 0.05f); });
+        }
         if (hid != "autoclicker") return;
         int i = 0;
         for (auto k : {"ac-hold", "ac-release"}) {
@@ -730,6 +816,77 @@ public:
         p->show();
     }
 };
+
+static std::string actionLabel(std::string const& id) {
+    if (id == "bot-delete") return "Delete";
+    if (id == "open-tedit") return "Open";
+    if (id == "restore-icons") return "Clear";
+    if (id == "game-speed") return fmt::format("{:.2f}x", speed());
+    if (id == "menu-key") return s_rebind == 1 ? "Press" : keyLabel(menuKey());
+    if (id == "retry-key") return s_rebind == 2 ? "Press" : keyLabel(restartKey());
+    if (id == "safe-pick") return safeMode() == 0 ? "Auto" : safeMode() == 1 ? "Always" : "Off";
+    if (id == "theme-pick") {
+        char const* names[4] = {"Teal", "Purple", "Blue", "Red"};
+        return names[theme() % 4];
+    }
+    if (id == "text-size") return std::to_string(Mod::get()->getSavedValue<int>("label-size", 32));
+    if (id == "hud-corner") {
+        char const* names[4] = {"Top L", "Top R", "Low L", "Low R"};
+        return names[Mod::get()->getSavedValue<int>("label-corner") % 4];
+    }
+    if (id == "bot-record") return on("bot-record") ? "On" : "Off";
+    if (id == "auto-bot") return on("auto-bot") ? "On" : "Off";
+    if (id == "bot-play") return on("bot-play") ? "On" : "Off";
+    return on(id) ? "On" : "Off";
+}
+static void pressHack(std::string const& id) {
+    if (id == "bot-record") return botAction(0);
+    if (id == "auto-bot") return botAction(1);
+    if (id == "bot-play") return botAction(3);
+    if (id == "bot-delete") return botAction(4);
+    if (id == "game-speed") {
+        float n = speed() + 0.05f;
+        if (n > 2.01f) n = 0.25f;
+        return setSpeed(n);
+    }
+    if (id == "menu-key") {
+        s_rebind = 1;
+        return;
+    }
+    if (id == "retry-key") {
+        s_rebind = 2;
+        return;
+    }
+    if (id == "safe-pick") {
+        Mod::get()->setSavedValue<int>("safe", (safeMode() + 1) % 3);
+        return;
+    }
+    if (id == "theme-pick") {
+        Mod::get()->setSavedValue<int>("theme", (theme() + 1) % 4);
+        return;
+    }
+    if (id == "text-size") {
+        int size = Mod::get()->getSavedValue<int>("label-size", 32);
+        Mod::get()->setSavedValue<int>("label-size", size >= 56 ? 24 : size + 8);
+        return;
+    }
+    if (id == "hud-corner") {
+        int corner = Mod::get()->getSavedValue<int>("label-corner");
+        Mod::get()->setSavedValue<int>("label-corner", (corner + 1) % 4);
+        return;
+    }
+    if (id == "open-tedit") {
+        Browser::open();
+        return;
+    }
+    if (id == "restore-icons") {
+        clearIconEdits();
+        return;
+    }
+    Mod::get()->setSavedValue<bool>(id, !on(id));
+    if (id == "straight-fly") s_held = false;
+    if (cheating()) s_cheated = true;
+}
 
 class Cerium : public GlassPopup {
     CCMenu* m_page = nullptr;
@@ -766,13 +923,15 @@ class Cerium : public GlassPopup {
         std::string id = h.id;
         add(pill("PIN", 26, 15, pinned), x + 25, y + 40, [id, pinned] { Mod::get()->setSavedValue<bool>("pin-" + id, !pinned); });
         auto gear = CCSprite::createWithSpriteFrameName("GJ_optionsBtn_001.png");
-        gear->setScale(20 / gear->getContentWidth());
-        add(gear, x - 27, y - 33, [h] { HackPopup::open(h); });
-        add(pill(on(id) ? "Enabled" : "Disabled", 52, 20, on(id)), x + 12, y - 33, [id] {
-            Mod::get()->setSavedValue<bool>(id, !on(id));
-            if (id == "auto-bot") { s_path.clear(); s_tries = 0; }
-            if (cheating()) s_cheated = true;
-        });
+        if (gear) {
+            gear->setScale(20.f / std::max(1.f, gear->getContentWidth()));
+            add(gear, x - 27, y - 33, [h] { HackPopup::open(h); });
+        }
+        bool lit = on(id);
+        if (id == "game-speed") lit = std::abs(speed() - 1.f) > 0.01f;
+        if (id == "safe-pick") lit = safeMode() != 2;
+        if (id == "bot-delete" || id == "open-tedit" || id == "restore-icons") lit = false;
+        add(pill(actionLabel(id), 52, 20, lit), x + 12, y - 33, [id] { pressHack(id); });
     }
     void settings() {
         float list[] = {.5f, .75f, 1.f, 1.25f, 1.5f, 2.f}, next = .5f;
@@ -811,13 +970,6 @@ class Cerium : public GlassPopup {
         for (int i = 0; i < 8; i++) {
             int t = ids[i];
             add(pill(tabs[i], 66, 22, t == tab && m_query.empty()), 44, 208.f - i * 26, [this, t] { m_query.clear(); m_tab = t; m_skip = 0; });
-        }
-        if (m_query.empty() && tab == 5) return settings();
-        if (m_query.empty() && tab == 3) {
-            char const* names[5] = {"Record", "Autobot", "Save run", "Play run", "Delete run"};
-            bool lit[5] = {on("bot-record"), on("auto-bot"), false, on("bot-play"), false};
-            for (int i = 0; i < 5; i++) add(pill(names[i], 220, 28, lit[i]), 262, 196.f - i * 34, [i] { botAction(i); });
-            return;
         }
         std::vector<Hack const*> list;
         auto q = string::toLower(m_query);
@@ -916,11 +1068,20 @@ static void botAction(int i) {
     }
     if (i == 0) {
         bool next = !on("bot-record");
-        setMode(next ? "bot-record" : "");
-        if (next) s_macro.clear();
+        if (next) {
+            s_macro.clear();
+            s_savedClear = false;
+            s_held = false;
+            setMode("bot-record");
+            say("Recording. It saves when you stop or beat the level.");
+        } else {
+            bool ok = !s_macro.empty() && saveMacro(id);
+            setMode("");
+            say(ok ? "Saved this level." : "Stopped. The last saved run is still there.");
+        }
         s_cheated = cheating();
         if (Cerium::s_open && Cerium::s_open->getParent()) Cerium::s_open->removeFromParent();
-        return say(next ? "Recording. REC stays on screen." : "Recording stopped.");
+        return;
     }
     if (i == 3 && !loadMacro(id)) return say("No saved run for this level");
     if (i == 1) {
@@ -969,7 +1130,7 @@ static void serviceBot(PlayLayer* pl) {
             s_botPress = false;
         }
     }
-    if (on("auto-bot") && s_step % 5 == 0) {
+    if (on("auto-bot") && s_step % 2 == 0) {
         bool flying = p->m_isShip || p->m_isBird || p->m_isDart || p->m_isSwing;
         bool choose = flying || p->m_isOnGround || (p->m_touchingRings && p->m_touchingRings->count() > 0);
         if (choose) {
@@ -985,6 +1146,40 @@ static void serviceBot(PlayLayer* pl) {
             }
         }
     }
+    if (on("straight-fly") && !on("auto-bot") && !on("bot-play") && s_step % 2 == 0) {
+        bool flying = p->m_isShip || p->m_isBird || p->m_isDart || p->m_isSwing;
+        if (flying && pl->m_objects) {
+            auto pos = p->getPosition();
+            float up = p->m_isUpsideDown ? -1.f : 1.f;
+            float above = 240.f, below = 240.f;
+            for (auto o : CCArrayExt<GameObject*>(pl->m_objects)) {
+                float dx = o->getPositionX() - pos.x;
+                if (dx < -20.f || dx > 110.f) continue;
+                bool block = o->m_objectType == GameObjectType::Hazard || o->m_objectType == GameObjectType::AnimatedHazard ||
+                    o->m_objectType == GameObjectType::Solid;
+                if (!block) continue;
+                float dy = (o->getPositionY() - pos.y) * up;
+                if (dy > 10.f && dy < above) above = dy;
+                if (dy < -10.f && -dy < below) below = -dy;
+            }
+            if (above < 220.f || below < 220.f) {
+                float center = (above - below) * 0.5f;
+                if (p->m_isBird) {
+                    if (center > 14.f && s_step % 8 == 0) {
+                        s_botPress = true;
+                        pl->handleButton(true, 1, true);
+                        pl->handleButton(false, 1, true);
+                        s_botPress = false;
+                    }
+                } else if ((center > 0.f) != s_held) {
+                    s_held = center > 0.f;
+                    s_botPress = true;
+                    pl->handleButton(s_held, 1, true);
+                    s_botPress = false;
+                }
+            }
+        }
+    }
     s_lastX = x;
 }
 static void botFail(PlayLayer* pl) {
@@ -993,11 +1188,11 @@ static void botFail(PlayLayer* pl) {
     s_bestBot = std::max(s_bestBot, (float)pl->getCurrentPercent());
     if (s_dec < (int)s_path.size()) s_path.resize(s_dec);
     while (!s_path.empty() && (s_path.back() & 2)) s_path.pop_back();
-    bool giveUp = s_path.empty() || s_tries > 5000;
+    bool giveUp = s_path.empty() ? s_tries > 12 : s_tries > 400;
     if (giveUp) {
         setMode("");
-        say(s_dec ? "Autobot found no way through" : "Autobot died before it could press anything");
-    } else {
+        say("Autobot stopped. Use Straight Fly, or record this part.");
+    } else if (!s_path.empty()) {
         s_path.back() = (char)((s_path.back() ^ 1) | 2);
     }
     queueInMainThread([pl = Ref(pl), giveUp] {
@@ -1122,6 +1317,7 @@ class $modify(CePlay, PlayLayer) {
         float attempt = 0, hue = 0;
         bool was = false, hit = false, waveForced = false, hitForced = false;
         int look = 0;
+        bool done = false;
     };
 
     bool init(GJGameLevel* level, bool dontCreateObjects) {
@@ -1165,13 +1361,19 @@ class $modify(CePlay, PlayLayer) {
     void resetLevel() {
         bool recording = on("bot-record");
         bool solving = on("auto-bot");
+        noteAccuracy(m_fields->frames, m_fields->bad);
         PlayLayer::resetLevel();
         float x = m_player1 ? m_player1->getPositionX() : 0.f;
         float pct = this->getCurrentPercent();
         bool practiceKeep = recording && !solving && pct > 0.8f;
         if (practiceKeep) {
             std::erase_if(s_macro, [&](Ev const& e) { return e.x >= x - 1.f; });
-        } else if (recording || solving) {
+        } else if (recording && !solving) {
+            if (!s_savedClear && !s_macro.empty() && m_level) saveMacro(m_level->m_levelID.value());
+            s_macro.clear();
+            s_dec = 0;
+            s_held = false;
+        } else if (solving) {
             s_macro.clear();
             s_dec = 0;
             s_held = false;
@@ -1194,6 +1396,33 @@ class $modify(CePlay, PlayLayer) {
         f->lastHit = 0;
         if (m_attemptLabel) m_attemptLabel->setVisible(!on("hide-attempts"));
         f->look = 0;
+        f->done = false;
+    }
+    void update(float dt) {
+        if (s_inPlayUpdate) return;
+        s_inPlayUpdate = true;
+        serviceBot(this);
+        if (m_player1 && !m_player1->m_isDead) {
+            static int wait = 0;
+            static bool held = false;
+            if (on("autoclicker") && !on("auto-bot") && !on("bot-play") && !on("straight-fly")) {
+                if (--wait <= 0) {
+                    held = !held;
+                    int ms = Mod::get()->getSavedValue<int>(held ? "ac-hold" : "ac-release", 100);
+                    wait = std::max(1, ms * 240 / 1000);
+                    s_botPress = true;
+                    this->handleButton(held, 1, true);
+                    s_botPress = false;
+                }
+            } else if (held) {
+                held = false;
+                s_botPress = true;
+                this->handleButton(false, 1, true);
+                s_botPress = false;
+            }
+        }
+        PlayLayer::update(dt);
+        s_inPlayUpdate = false;
     }
     void addObject(GameObject* object) {
         PlayLayer::addObject(object);
@@ -1226,8 +1455,11 @@ class $modify(CePlay, PlayLayer) {
             }
             if (f->map && m_player1) f->map->drawDot(m_player1->getPosition(), 4.5f, {1, 0.15f, 0.2f, 0.85f});
         }
-        f->frames++;
-        if (f->hit) f->bad++;
+        bool live = dt > 0.f && m_player1 && !m_player1->m_isDead && !f->done && this->getCurrentPercent() < 100.f;
+        if (live) {
+            f->frames++;
+            if (f->hit) f->bad++;
+        }
         f->was = f->hit;
         f->hit = false;
         if (m_player1 && !m_player1->m_isDead) {
@@ -1242,8 +1474,8 @@ class $modify(CePlay, PlayLayer) {
                 }
                 f->look = look;
             }
+            if (on("rainbow") || on("rainbow2") || on("rainbow-wave")) f->hue += dt;
             if (on("rainbow") || on("rainbow2")) {
-                f->hue += dt;
                 auto c = [&](float o) {
                     return (GLubyte)(127 + 127 * sinf(f->hue * 3.f + o));
                 };
@@ -1325,7 +1557,7 @@ class $modify(CePlay, PlayLayer) {
                 s += fmt::format("  at {}%\n", f->at[i]);
         }
         if (on("accuracy"))
-            s += fmt::format("Accuracy {:.1f}%\n", 100.f * (1.f - (float)f->bad / std::max(1, f->frames)));
+            s += fmt::format("Accuracy {:.2f}%\n", 100.f * (1.f - (float)f->bad / std::max(1, f->frames)));
         if (on("jumps")) s += fmt::format("Jumps {}\n", s_jumps);
         if (on("deaths")) s += fmt::format("Deaths {}\n", s_deaths);
         if (on("show-speed")) s += fmt::format("Speed {}x\n", speed());
@@ -1436,9 +1668,8 @@ class $modify(CePlay, PlayLayer) {
         if (f->was) f->lastHit = f->attempt;
         if (on("noclip")) {
             float clean = 100.f * (1.f - (float)f->bad / std::max(1, f->frames));
-            static float best = 0;
-            if (f->frames > 240) best = std::max(best, clean);
-            if (on("nc-best")) s += fmt::format("Best accuracy {:.1f}%\n", best);
+            float best = Mod::get()->getSavedValue<float>("best-acc");
+            if (on("nc-best")) s += fmt::format("Best accuracy {:.2f}%\n", best);
             if (on("nc-grade")) s += fmt::format("Grade {}\n", clean >= 99.9f ? "S" : clean >= 97 ? "A" : clean >= 92 ? "B" : clean >= 85 ? "C" : "D");
             if (on("nc-first") && !f->at.empty()) s += fmt::format("First death {}%\n", f->at.front());
             if (on("nc-last") && !f->at.empty()) s += fmt::format("Last death {}%\n", f->at.back());
@@ -1452,7 +1683,8 @@ class $modify(CePlay, PlayLayer) {
             else if (wasRed) m_player1->setColor(f->first);
             wasRed = red;
         }
-        if (blockSave()) s += "Safe mode\n";
+        if (blockSave() && !on("hide-hud")) s += "Safe mode\n";
+        if (on("hide-hud")) s.clear();
         int corner = Mod::get()->getSavedValue<int>("label-corner") % 4;
         float cx = corner % 2, cy = corner < 2 ? 1.f : 0.f;
         auto area = CCDirector::get()->getWinSize();
@@ -1500,12 +1732,19 @@ class $modify(CePlay, PlayLayer) {
         if (blockSave()) m_isTestMode = true;
         PlayLayer::destroyPlayer(player, object);
         m_isTestMode = old;
+        if (on("fast-respawn") && !on("auto-bot") && object != m_anticheatSpike && !m_fields->done) {
+            queueInMainThread([self = Ref(this)] {
+                if (self->getParent() && !self->m_fields->done) self->resetLevel();
+            });
+        }
     }
     void levelComplete() {
+        m_fields->done = true;
+        noteAccuracy(m_fields->frames, m_fields->bad);
         bool old = m_isTestMode;
         if (blockSave()) m_isTestMode = true;
         bool recorded = on("bot-record") || on("auto-bot");
-        if (recorded && m_level) saveMacro(m_level->m_levelID.value());
+        if (recorded && m_level && saveMacro(m_level->m_levelID.value())) s_savedClear = true;
         bool solved = on("auto-bot");
         PlayLayer::levelComplete();
         if (solved) {
@@ -1517,26 +1756,6 @@ class $modify(CePlay, PlayLayer) {
 };
 
 class $modify(PlayerObject) {
-    void update(float dt) {
-        auto pl = PlayLayer::get();
-        if (pl && pl->m_player1 == this && !m_isDead) {
-            serviceBot(pl);
-            static int wait = 0;
-            static bool held = false;
-            if (on("autoclicker") && !on("auto-bot") && !on("bot-play")) {
-                if (--wait <= 0) {
-                    held = !held;
-                    int ms = Mod::get()->getSavedValue<int>(held ? "ac-hold" : "ac-release", 100);
-                    wait = std::max(1, ms * 240 / 1000);
-                    pl->handleButton(held, 1, true);
-                }
-            } else if (held) {
-                held = false;
-                pl->handleButton(false, 1, true);
-            }
-        }
-        PlayerObject::update(dt);
-    }
     void playDeathEffect() {
         if (!on("no-death")) PlayerObject::playDeathEffect();
     }
@@ -1585,7 +1804,7 @@ class $modify(CCScheduler) {
             if (on("stepper")) {
                 dt = s_stepNow ? 1.f / 240.f : 0.f;
                 s_stepNow = false;
-            } else dt *= on("auto-bot") ? std::clamp(speed(), 1.5f, 2.f) : speed();
+            } else if (std::abs(speed() - 1.f) > 0.01f) dt *= speed();
         }
         CCScheduler::update(dt);
     }
@@ -1619,8 +1838,7 @@ $execute {
         if (!menuOpen) {
             for (auto const& h : HACKS) {
                 if ((int)key != Mod::get()->getSavedValue<int>(std::string("key-") + h.id)) continue;
-                Mod::get()->setSavedValue<bool>(h.id, !on(h.id));
-                if (cheating()) s_cheated = true;
+                pressHack(h.id);
             }
         }
         if ((int)key == menuKey()) Cerium::open();
