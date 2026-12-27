@@ -10,7 +10,10 @@ jobs:
           - { target: Android64, os: ubuntu-latest }
     runs-on: ${{ matrix.os }}
     steps:
+      - uses: actions/checkout@v4
+      - name: Move mod files up
+        shell: bash
+        run: cp -r cerium-client-v0.2/. .
       - uses: geode-sdk/build-geode-mod@main
         with:
           target: ${{ matrix.target }}
-          path: cerium-client-v0.2
