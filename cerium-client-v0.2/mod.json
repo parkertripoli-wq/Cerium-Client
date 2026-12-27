@@ -1,14 +1,14 @@
 {
-  "geode": "6.1.0",
+  "geode": "6.2.0",
   "gd": {
     "win": "2.2091",
     "android": "2.2091"
   },
-  "version": "v1.1.0",
+  "version": "v1.2.0",
   "id": "parker.cerium",
   "name": "Cerium Client",
   "developer": "ParkerT",
-  "description": "Free glass menu for Geometry Dash. Noclip, speed, practice macros, an autobot, and a texture editor. Does not resize your icon or reload icon sheets.",
+  "description": "Free glass menu for Geometry Dash. Built for Geode 6.2. Noclip, speed, practice macros you can save to a file, and a texture editor. Does not resize your icon or reload icon sheets.",
   "resources": {
     "sprites": [
       "resources/*.png"

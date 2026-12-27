@@ -22,7 +22,7 @@
 
 using namespace geode::prelude;
 
-static char const* kVersion = "v1.1.0";
+static char const* kVersion = "v1.2.0";
 static char const* kVersionUrl =
     "https://github.com/parkertripoli-wq/Cerium-Client-Download/raw/refs/heads/main/version.txt";
 static char const* kPackageUrl =
@@ -45,6 +45,7 @@ static bool s_botDied = false;
 static bool s_failQueued = false;
 static bool s_inPlayUpdate = false;
 static bool s_savedClear = false;
+static float s_clickAt = -10.f;
 static std::vector<float> s_clicks;
 static std::vector<char> s_path;
 
@@ -82,7 +83,7 @@ static int safeMode() {
 }
 static bool cheating() {
     return on("stepper") || on("startpos") || on("autoclicker") || on("straight-fly") || on("auto-bot") || on("bot-play") || on("bot-record") || on("noclip") || on("hitboxes") ||
-        on("no-mirror") || speed() != 1.f;
+        on("no-mirror") || on("dual-click") || speed() != 1.f;
 }
 static bool blockSave() { return safeMode() == 1 || (safeMode() == 0 && (s_cheated || cheating())); }
 static int menuKey() {
@@ -136,6 +137,9 @@ static constexpr Hack HACKS[] = {
     {"trim-teal", "Teal Trim", "Teal second color.", 0},
     {"trim-white", "White Trim", "White second color.", 0},
     {"pulse", "Pulse Icon", "Icon fades in and out.", 0},
+    {"paint", "Icon Paint", "Tap to cycle a color. Off is one of the steps.", 0},
+    {"hide-p2", "Hide Player 2", "Hides the second icon. Size stays the same.", 0},
+    {"wave-pulse", "Wave Pulse", "The wave trail fades in and out.", 0},
     {"crumbs", "Path Trail", "Draws where you have been.", 1},
     {"height-line", "Height Line", "Flat line at your height.", 1},
     {"date", "Date", "Today's date.", 2},
@@ -186,6 +190,13 @@ static constexpr Hack HACKS[] = {
     {"accurate", "Accurate Percent", "Percent with two decimals.", 1},
     {"death-map", "Death Map", "Marks the spot when you die.", 1},
     {"rainbow-wave", "Rainbow Wave", "Colors the wave trail.", 1},
+    {"spike-radar", "Spike Radar", "Marks spikes just ahead of you.", 1},
+    {"follow-pct", "Follow Percent", "A percent that sits above your icon.", 1},
+    {"click-flash", "Click Flash", "A short flash when you jump.", 1},
+    {"kill", "Kill", "Die right now.", 1},
+    {"retry", "Retry", "Restart this attempt.", 1},
+    {"practice-now", "Practice", "Turn practice mode on or off.", 1},
+    {"dual-click", "Dual Click", "Your click also presses player 2.", 1},
     {"r-restart", "Restart Key", "Press your restart key to retry.", 4},
     {"guide", "Guide Line", "A line straight ahead of you.", 1},
     {"momentum", "Momentum Dots", "Dots along your current arc.", 1},
@@ -203,10 +214,15 @@ static constexpr Hack HACKS[] = {
     {"show-speed", "Speed", "Shows the speed multiplier.", 2},
     {"show-bot", "Bot Status", "Recording, playing, or solving.", 2},
     {"run-percent", "Run Percent", "Current percent in the corner.", 2},
+    {"best-gap", "From Best", "How far this attempt is from your saved best.", 2},
+    {"run-clicks", "Run Clicks", "How many clicks are in the loaded run.", 2},
     {"straight-fly", "Straight Fly", "Holds a ship, wave, or swing in the gap ahead.", 3},
     {"bot-record", "Record", "Records this attempt. Stop or finish and it saves.", 3},
     {"auto-bot", "Autobot", "Tries routes, then saves a clear if it finds one.", 3},
     {"bot-play", "Play Run", "Plays this level's saved run.", 3},
+    {"bot-export", "Save File", "Saves this run to a .cerun file you pick.", 3},
+    {"bot-import", "Load File", "Loads a .cerun file onto this level.", 3},
+    {"bot-folder", "Run Folder", "Opens the folder with saved runs.", 3},
     {"bot-delete", "Delete Run", "Deletes only this level's saved run.", 3},
     {"fast-respawn", "Fast Respawn", "Restarts the moment you die.", 4},
     {"hide-hud", "Hide HUD Text", "Hides Cerium's corner text.", 4},
@@ -680,6 +696,11 @@ public:
 };
 
 static void botAction(int i);
+static void exportRun();
+static void importRun();
+static void killPlayer();
+static void retryNow();
+static void practiceNow();
 static std::string s_bindId;
 static CCSprite* logo(float size) {
     auto s = CCSprite::create("cerium-logo.png"_spr);
@@ -706,7 +727,10 @@ static char const* frameForHack(std::string const& id) {
     if (id == "no-trail" || id == "icon-black") return "player_ball_01_001.png";
     if (id == "no-wave" || id == "rainbow-wave" || id == "solid-wave") return "dart_01_001.png";
     if (id == "ghost" || id == "trim-teal") return "bird_01_001.png";
-    if (id == "rainbow2" || id == "trim-white" || id == "pulse") return "robot_01_001.png";
+    if (id == "rainbow2" || id == "trim-white") return "swing_01_001.png";
+    if (id == "pulse" || id == "paint") return "robot_01_001.png";
+    if (id == "hide-p2") return "player_02_001.png";
+    if (id == "wave-pulse") return "dart_02_001.png";
     if (id == "hitboxes" || id == "death-boxes") return "spike_02_001.png";
     if (id == "no-shake") return "GJ_pauseBtn_001.png";
     if (id == "hide-attempts" || id == "attempts") return "GJ_infoIcon_001.png";
@@ -719,6 +743,18 @@ static char const* frameForHack(std::string const& id) {
     if (id == "bot-record") return "GJ_playBtn_001.png";
     if (id == "auto-bot") return "robot_01_001.png";
     if (id == "bot-play") return "GJ_replayBtn_001.png";
+    if (id == "bot-export") return "GJ_downloadsIcon_001.png";
+    if (id == "bot-import") return "GJ_square02.png";
+    if (id == "bot-folder") return "GJ_infoIcon_001.png";
+    if (id == "kill") return "miniSkull_001.png";
+    if (id == "retry") return "GJ_replayBtn_001.png";
+    if (id == "practice-now") return "GJ_practiceBtn_001.png";
+    if (id == "spike-radar") return "spike_01_001.png";
+    if (id == "follow-pct") return "GJ_completesIcon_001.png";
+    if (id == "click-flash") return "GJ_fxOnBtn_001.png";
+    if (id == "best-gap") return "GJ_starsIcon_001.png";
+    if (id == "run-clicks") return "GJ_playBtn2_001.png";
+    if (id == "dual-click") return "player_ball_02_001.png";
     if (id == "bot-delete" || id == "restore-icons") return "GJ_deleteBtn_001.png";
     if (id == "fast-respawn") return "GJ_replayBtn_001.png";
     if (id == "game-speed" || id == "show-speed") return "portal_02_front_001.png";
@@ -819,6 +855,18 @@ public:
 
 static std::string actionLabel(std::string const& id) {
     if (id == "bot-delete") return "Delete";
+    if (id == "bot-export") return "Save";
+    if (id == "bot-import") return "Load";
+    if (id == "bot-folder") return "Open";
+    if (id == "kill") return "Kill";
+    if (id == "retry") return "Retry";
+    if (id == "practice-now") return "Go";
+    if (id == "paint") {
+        char const* names[] = {"Off", "White", "Black", "Teal", "Red", "Gold", "Pink", "Green", "Blue"};
+        int i = Mod::get()->getSavedValue<int>("paint-i");
+        if (i < 0 || i > 8) i = 0;
+        return names[i];
+    }
     if (id == "open-tedit") return "Open";
     if (id == "restore-icons") return "Clear";
     if (id == "game-speed") return fmt::format("{:.2f}x", speed());
@@ -844,6 +892,21 @@ static void pressHack(std::string const& id) {
     if (id == "auto-bot") return botAction(1);
     if (id == "bot-play") return botAction(3);
     if (id == "bot-delete") return botAction(4);
+    if (id == "bot-export") return exportRun();
+    if (id == "bot-import") return importRun();
+    if (id == "bot-folder") {
+        file::openFolder(Mod::get()->getSaveDir());
+        return;
+    }
+    if (id == "kill") return killPlayer();
+    if (id == "retry") return retryNow();
+    if (id == "practice-now") return practiceNow();
+    if (id == "paint") {
+        int i = Mod::get()->getSavedValue<int>("paint-i");
+        if (i < 0 || i > 8) i = 0;
+        Mod::get()->setSavedValue<int>("paint-i", (i + 1) % 9);
+        return;
+    }
     if (id == "game-speed") {
         float n = speed() + 0.05f;
         if (n > 2.01f) n = 0.25f;
@@ -930,7 +993,8 @@ class Cerium : public GlassPopup {
         bool lit = on(id);
         if (id == "game-speed") lit = std::abs(speed() - 1.f) > 0.01f;
         if (id == "safe-pick") lit = safeMode() != 2;
-        if (id == "bot-delete" || id == "open-tedit" || id == "restore-icons") lit = false;
+        if (id == "bot-delete" || id == "open-tedit" || id == "restore-icons" || id == "bot-export" || id == "bot-import" || id == "bot-folder" || id == "kill" || id == "retry" || id == "practice-now") lit = false;
+        if (id == "paint") lit = Mod::get()->getSavedValue<int>("paint-i") != 0;
         add(pill(actionLabel(id), 52, 20, lit), x + 12, y - 33, [id] { pressHack(id); });
     }
     void settings() {
@@ -973,10 +1037,29 @@ class Cerium : public GlassPopup {
         }
         std::vector<Hack const*> list;
         auto q = string::toLower(m_query);
-        for (auto const& h : HACKS) {
-            bool match = !q.empty() ? string::toLower(fmt::format("{} {}", h.name, h.hint)).find(q) != std::string::npos
-                : tab == -1 ? on(std::string("pin-") + h.id) : h.tab == tab;
-            if (match) list.push_back(&h);
+        auto listed = [&](char const* id) {
+            for (auto* h : list)
+                if (std::string(h->id) == id) return true;
+            return false;
+        };
+        if (tab == -1 && q.empty()) {
+            for (auto const& h : HACKS)
+                if (on(std::string("pin-") + h.id)) list.push_back(&h);
+            char const* quick[] = {
+                "noclip", "game-speed", "bot-record", "bot-play", "bot-export", "bot-import", "straight-fly", "fast-respawn",
+                "hitboxes", "rainbow-wave", "safe-pick", "kill", "retry", "practice-now", "spike-radar", "open-tedit",
+                "auto-bot", "bot-folder", "paint", "click-flash"
+            };
+            for (auto id : quick) {
+                if (listed(id)) continue;
+                for (auto const& h : HACKS)
+                    if (std::string(h.id) == id) list.push_back(&h);
+            }
+        } else {
+            for (auto const& h : HACKS) {
+                bool match = !q.empty() ? string::toLower(fmt::format("{} {}", h.name, h.hint)).find(q) != std::string::npos : h.tab == tab;
+                if (match) list.push_back(&h);
+            }
         }
         if (list.empty()) return text(q.empty() ? "Press PIN on any mod to put it here" : "No mods found", 262, 130);
         if (m_skip >= (int)list.size()) m_skip = 0;
@@ -996,6 +1079,11 @@ class Cerium : public GlassPopup {
         title->setAnchorPoint({0, .5f});
         title->setPosition({42, 246});
         m_mainLayer->addChild(title);
+        auto ver = CCLabelBMFont::create("v1.2", "bigFont.fnt");
+        ver->setScale(.28f);
+        ver->setAnchorPoint({0, .5f});
+        ver->setPosition({112, 246});
+        m_mainLayer->addChild(ver);
         auto field = pill("", 200, 24, false);
         field->setPosition({162, 234});
         m_mainLayer->addChild(field);
@@ -1024,34 +1112,124 @@ public:
 };
 
 static auto macroPath(int id) { return Mod::get()->getSaveDir() / fmt::format("macro{}.bin", id); }
+static Pixels encodeMacro() {
+    Pixels bytes = {'C', 'E', '0', '7'};
+    if (!s_macro.empty()) {
+        auto p = reinterpret_cast<uint8_t const*>(s_macro.data());
+        bytes.insert(bytes.end(), p, p + s_macro.size() * sizeof(Ev));
+    }
+    return bytes;
+}
+static bool decodeMacro(Pixels const& bytes) {
+    s_macro.clear();
+    if (bytes.size() < 8 || bytes[0] != 'C' || bytes[1] != 'E' || bytes[2] != '0' || bytes[3] != '7') return false;
+    if ((bytes.size() - 4) % sizeof(Ev) != 0) return false;
+    size_t n = (bytes.size() - 4) / sizeof(Ev);
+    s_macro.resize(n);
+    std::memcpy(s_macro.data(), bytes.data() + 4, n * sizeof(Ev));
+    s_next = 0;
+    return !s_macro.empty();
+}
 static void setMode(char const* mode) {
     for (auto k : {"bot-record", "auto-bot", "bot-play"})
         Mod::get()->setSavedValue<bool>(k, std::string(k) == mode);
 }
 static bool saveMacro(int id) {
     if (s_macro.empty()) return false;
-    Pixels bytes = {'C', 'E', '0', '7'};
-    auto p = reinterpret_cast<uint8_t const*>(s_macro.data());
-    bytes.insert(bytes.end(), p, p + s_macro.size() * sizeof(Ev));
-    return (bool)file::writeBinary(macroPath(id), bytes);
+    return (bool)file::writeBinary(macroPath(id), encodeMacro());
 }
 static bool loadMacro(int id) {
-    s_macro.clear();
     auto d = file::readBinary(macroPath(id));
-    if (!d) return false;
-    auto bytes = d.unwrap();
-    if (bytes.size() < 8 || bytes[0] != 'C' || bytes[1] != 'E' || bytes[2] != '0' || bytes[3] != '7') return false;
-    size_t n = (bytes.size() - 4) / sizeof(Ev);
-    s_macro.resize(n);
-    memcpy(s_macro.data(), bytes.data() + 4, n * sizeof(Ev));
-    s_next = 0;
-    return !s_macro.empty();
+    if (!d) {
+        s_macro.clear();
+        return false;
+    }
+    return decodeMacro(d.unwrap());
+}
+static void sayStr(std::string text) {
+    static std::string keep;
+    keep = std::move(text);
+    say(keep.c_str());
+}
+static int macroClicks() {
+    int n = 0;
+    for (auto const& e : s_macro)
+        if (e.down) n++;
+    return n;
+}
+static void exportRun() {
+    auto pl = PlayLayer::get();
+    if (!pl || !pl->m_level) return say("Open a level first");
+    int id = pl->m_level->m_levelID.value();
+    if (s_macro.empty() && !loadMacro(id)) return say("Nothing to save yet. Record a run first.");
+    auto bytes = encodeMacro();
+    file::FilePickOptions opt;
+    file::FilePickOptions::Filter filter;
+    filter.description = "Cerium run";
+    filter.files.insert("*.cerun");
+    opt.filters.push_back(std::move(filter));
+    opt.defaultPath = Mod::get()->getSaveDir() / "cerium-run.cerun";
+    async::spawn(file::pick(file::PickMode::SaveFile, opt), [bytes](file::PickResult res) {
+        if (!res) return say("Could not open the file picker");
+        auto path = res.unwrap();
+        if (!path) return;
+        auto copy = *path;
+        queueInMainThread([bytes, copy] {
+            bool ok = (bool)file::writeBinary(copy, bytes);
+            say(ok ? "Saved the run to that file." : "Could not write that file.");
+        });
+    });
+}
+static void importRun() {
+    auto pl = PlayLayer::get();
+    if (!pl || !pl->m_level) return say("Open a level first");
+    int id = pl->m_level->m_levelID.value();
+    file::FilePickOptions opt;
+    file::FilePickOptions::Filter filter;
+    filter.description = "Cerium run";
+    filter.files.insert("*.cerun");
+    filter.files.insert("*.bin");
+    opt.filters.push_back(std::move(filter));
+    async::spawn(file::pick(file::PickMode::OpenFile, opt), [id](file::PickResult res) {
+        if (!res) return say("Could not open the file picker");
+        auto path = res.unwrap();
+        if (!path) return;
+        auto copy = *path;
+        queueInMainThread([id, copy] {
+            auto data = file::readBinary(copy);
+            if (!data || !decodeMacro(data.unwrap())) return say("That file is not a Cerium run.");
+            int clicks = macroClicks();
+            bool ok = saveMacro(id);
+            setMode("");
+            if (Cerium::s_open) Cerium::s_open->rebuild();
+            if (!ok) return say("Loaded, but this level could not store it.");
+            sayStr(fmt::format("Loaded {} clicks. Press Play Run.", clicks));
+        });
+    });
 }
 static void restartLevel(PlayLayer* pl) {
     if (Cerium::s_open && Cerium::s_open->getParent()) Cerium::s_open->removeFromParent();
     auto pause = CCDirector::get()->getRunningScene()->getChildByType<PauseLayer>(0);
     if (pause) pause->onRestart(nullptr);
     else pl->resetLevel();
+}
+static void killPlayer() {
+    auto pl = PlayLayer::get();
+    if (!pl || !pl->m_player1 || pl->m_player1->m_isDead) return say("Open a level first");
+    s_cheated = true;
+    pl->destroyPlayer(pl->m_player1, pl->m_anticheatSpike);
+}
+static void retryNow() {
+    auto pl = PlayLayer::get();
+    if (!pl) return say("Open a level first");
+    restartLevel(pl);
+}
+static void practiceNow() {
+    auto pl = PlayLayer::get();
+    if (!pl) return say("Open a level first");
+    bool next = !pl->m_isPracticeMode;
+    pl->togglePracticeMode(next);
+    say(next ? "Practice is on." : "Practice is off.");
 }
 static void botAction(int i) {
     auto pl = PlayLayer::get();
@@ -1301,6 +1479,9 @@ class $modify(CePlay, PlayLayer) {
         CCDrawNode* map = nullptr;
         CCDrawNode* fx = nullptr;
         CCDrawNode* crumbs = nullptr;
+        CCLabelBMFont* follow = nullptr;
+        int look2 = 0;
+        bool wavePulsed = false;
         int tick = 0;
         float lastHit = 0;
         ccColor3B first = {255, 255, 255}, second = {255, 255, 255};
@@ -1350,6 +1531,11 @@ class $modify(CePlay, PlayLayer) {
         badge->setPosition({win.width / 2, win.height - 16});
         this->addChild(badge, 1001);
         m_fields->badge = badge;
+        auto follow = CCLabelBMFont::create("", "bigFont.fnt");
+        follow->setScale(0.35f);
+        follow->setVisible(false);
+        if (m_objectLayer) m_objectLayer->addChild(follow, 950);
+        m_fields->follow = follow;
         if (level) loadMacro(level->m_levelID.value());
         if (m_player1) {
             m_fields->first = m_player1->getColor();
@@ -1396,6 +1582,7 @@ class $modify(CePlay, PlayLayer) {
         f->lastHit = 0;
         if (m_attemptLabel) m_attemptLabel->setVisible(!on("hide-attempts"));
         f->look = 0;
+        f->look2 = 0;
         f->done = false;
     }
     void update(float dt) {
@@ -1502,6 +1689,20 @@ class $modify(CePlay, PlayLayer) {
                 auto p = m_player1->getPosition();
                 f->guide->drawSegment(p, p + CCPoint{160, 0}, 0.7f, {0.2f, 0.95f, 0.85f, 0.75f});
             }
+            if (m_player1 && on("spike-radar") && m_objects) {
+                auto pos = m_player1->getPosition();
+                int drawn = 0;
+                for (auto o : CCArrayExt<GameObject*>(m_objects)) {
+                    if (drawn >= 24) break;
+                    float dx = o->getPositionX() - pos.x;
+                    if (dx < -30.f || dx > 210.f) continue;
+                    auto kind = o->m_objectType;
+                    if (kind != GameObjectType::Hazard && kind != GameObjectType::AnimatedHazard) continue;
+                    if (std::abs(o->getPositionY() - pos.y) > 150.f) continue;
+                    f->guide->drawDot(o->getPosition(), 6.f, {1.f, 0.28f, 0.32f, 0.85f});
+                    drawn++;
+                }
+            }
             if (m_player1 && on("momentum")) {
                 auto p = m_player1->getPosition();
                 float vx = p.x - f->prev.x, vy = p.y - f->prev.y;
@@ -1562,6 +1763,11 @@ class $modify(CePlay, PlayLayer) {
         if (on("deaths")) s += fmt::format("Deaths {}\n", s_deaths);
         if (on("show-speed")) s += fmt::format("Speed {}x\n", speed());
         if (on("run-percent")) s += fmt::format("{:.2f}%\n", this->getCurrentPercent());
+        if (on("best-gap") && m_level) {
+            float here = this->getCurrentPercent();
+            s += fmt::format("From best {:+.1f}\n", here - (float)m_level->m_normalPercent.value());
+        }
+        if (on("run-clicks")) s += fmt::format("Run clicks {}\n", macroClicks());
         if (on("show-bot") || on("auto-bot") || on("bot-record") || on("bot-play")) {
             if (on("bot-record")) s += "Recording\n";
             else if (on("auto-bot")) s += fmt::format("Solving try {}  best {:.0f}%\n", s_tries, s_bestBot);
@@ -1607,6 +1813,14 @@ class $modify(CePlay, PlayLayer) {
             if (on("icon-teal")) p->setColor({46, 224, 197});
             if (on("icon-white")) p->setColor({255, 255, 255});
             if (on("icon-black")) p->setColor({0, 0, 0});
+            int paint = Mod::get()->getSavedValue<int>("paint-i");
+            if (paint > 0 && paint <= 8 && !on("rainbow") && !on("icon-teal") && !on("icon-white") && !on("icon-black")) {
+                ccColor3B cols[] = {
+                    {255, 255, 255}, {0, 0, 0}, {46, 224, 197}, {255, 70, 90},
+                    {255, 196, 40}, {255, 120, 200}, {80, 220, 120}, {80, 140, 255}
+                };
+                p->setColor(cols[paint - 1]);
+            }
             if (on("trim-teal")) p->setSecondColor({46, 224, 197});
             if (on("trim-white")) p->setSecondColor({255, 255, 255});
             static bool pulsed = false;
@@ -1619,6 +1833,28 @@ class $modify(CePlay, PlayLayer) {
         if (f->crumbs) f->crumbs->setVisible(on("crumbs"));
         if (m_player1) {
             if (on("solid-wave") && m_player1->m_waveTrail) m_player1->m_waveTrail->m_isSolid = true;
+            if (m_player1->m_waveTrail) {
+                if (on("wave-pulse")) {
+                    m_player1->m_waveTrail->setOpacity((GLubyte)(110 + 140 * (0.5f + 0.5f * sinf(f->attempt * 8.f))));
+                    f->wavePulsed = true;
+                } else if (f->wavePulsed) {
+                    m_player1->m_waveTrail->setOpacity(255);
+                    f->wavePulsed = false;
+                }
+            }
+            if (m_player2) {
+                int want = on("hide-p2") ? 1 : 0;
+                if (want != f->look2) {
+                    m_player2->setVisible(want == 0);
+                    if (want == 0) m_player2->setOpacity(255);
+                    f->look2 = want;
+                }
+            }
+            if (f->follow) {
+                f->follow->setVisible(on("follow-pct") && !m_player1->m_isDead);
+                f->follow->setString(fmt::format("{:.0f}%", pct).c_str());
+                f->follow->setPosition(m_player1->getPosition() + CCPoint{18.f, 22.f});
+            }
             if (on("death-boxes") && !on("hitboxes") && m_debugDrawNode) {
                 m_debugDrawNode->setVisible(m_player1->m_isDead);
                 if (m_player1->m_isDead) this->updateDebugDraw();
@@ -1631,12 +1867,12 @@ class $modify(CePlay, PlayLayer) {
             f->limitHit = true;
             queueInMainThread([self = Ref(this)] { if (self->getParent()) self->resetLevel(); });
         }
-        bool paint = on("rainbow") || on("rainbow2") || on("icon-teal") || on("icon-white") || on("icon-black") || on("trim-teal") || on("trim-white");
-        if (m_player1 && !paint && f->painted) {
+        bool paintOn = on("rainbow") || on("rainbow2") || on("icon-teal") || on("icon-white") || on("icon-black") || on("trim-teal") || on("trim-white") || Mod::get()->getSavedValue<int>("paint-i") > 0;
+        if (m_player1 && !paintOn && f->painted) {
             m_player1->setColor(f->first);
             m_player1->setSecondColor(f->second);
         }
-        f->painted = paint;
+        f->painted = paintOn;
         if (m_progressBar && !on("hide-bar") && f->barHidden) m_progressBar->setVisible(true);
         f->barHidden = on("hide-bar");
         if (m_percentageLabel && !on("hide-percent") && f->pctHidden) m_percentageLabel->setVisible(true);
@@ -1650,6 +1886,8 @@ class $modify(CePlay, PlayLayer) {
             };
             auto full = [&](ccColor4F c) { box(0, 0, win.width, win.height, c); };
             if (on("hit-tint") && f->was) full({1, 0, 0.1f, 0.28f});
+            float age = std::chrono::duration<float>(now - s_booted).count() - s_clickAt;
+            if (on("click-flash") && age >= 0.f && age < 0.08f) full({1, 1, 1, 0.2f});
             if (on("night")) full({0, 0, 0, 0.45f});
             if (on("teal-tint")) full({0, 0.6f, 0.55f, 0.18f});
             if (on("warm")) full({0.9f, 0.45f, 0, 0.16f});
@@ -1703,9 +1941,10 @@ class $modify(CePlay, PlayLayer) {
             f->panel->setPosition({at.x - cx * sz.width - 6, at.y - cy * sz.height - 4});
         }
         if (f->badge) {
-            char const* mark = on("bot-record") ? "REC" : on("auto-bot") ? "SOLVE" : on("bot-play") ? "PLAY" : "";
-            f->badge->setString(mark);
-            f->badge->setVisible(mark[0]);
+            std::string mark = on("bot-record") ? "REC" : on("auto-bot") ? "SOLVE" : on("bot-play") ? "PLAY" : on("straight-fly") ? "FLY" : on("noclip") ? "NCLP" : "";
+            if (mark.empty() && std::abs(speed() - 1.f) > 0.01f) mark = fmt::format("{:.2f}x", speed());
+            f->badge->setString(mark.c_str());
+            f->badge->setVisible(!mark.empty());
             f->badge->setColor(on("bot-record") ? ccColor3B{255, 70, 90} : ccColor3B{120, 255, 220});
             f->badge->setOpacity((GLubyte)(180 + 70 * sinf(f->attempt * 6.f)));
         }
@@ -1766,6 +2005,7 @@ class $modify(PlayerObject) {
         if (b == PlayerButton::Jump) {
             s_jumps++;
             s_clicks.push_back(std::chrono::duration<float>(std::chrono::steady_clock::now() - s_booted).count());
+            if (!s_botPress) s_clickAt = s_clicks.back();
         }
         return PlayerObject::pushButton(b);
     }
@@ -1777,6 +2017,11 @@ class $modify(GJBaseGameLayer) {
             s_macro.push_back({x, down ? 1 : 0, button, p1 ? 1 : 0});
         }
         GJBaseGameLayer::handleButton(down, button, p1);
+        if (on("dual-click") && p1 && !s_botPress && m_player2 && m_player2->isVisible() && !m_player2->m_isDead) {
+            s_botPress = true;
+            GJBaseGameLayer::handleButton(down, button, false);
+            s_botPress = false;
+        }
     }
     void shakeCamera(float a, float b, float c) {
         if (!on("no-shake")) GJBaseGameLayer::shakeCamera(a, b, c);

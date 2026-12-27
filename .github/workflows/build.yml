@@ -17,6 +17,7 @@ jobs:
       - uses: geode-sdk/build-geode-mod@main
         id: build
         with:
+          sdk: given
           target: ${{ matrix.target }}
       - name: Save the mod for download
         uses: actions/upload-artifact@v4
