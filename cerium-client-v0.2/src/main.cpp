@@ -10,8 +10,10 @@
 #include <Geode/utils/async.hpp>
 #include <Geode/utils/file.hpp>
 #include <Geode/utils/web.hpp>
-#include <Geode/modify/CCKeyboardDispatcher.hpp>
 #include <ctime>
+#ifdef GEODE_IS_WINDOWS
+#include <Windows.h>
+#endif
 using namespace geode::prelude;
 
 static bool on(std::string const& k) { return Mod::get()->getSavedValue<bool>(k); }
@@ -137,7 +139,8 @@ protected:
         CCPoint bl = {(win.width - w) / 2, (win.height - h) / 2};
         m_mainLayer->addChild(frost({w, h}, bl), -2);
         this->setTitle(title);
-        if (m_closeBtn) m_closeBtn->setNormalImage(pill("X", 28, 28, false));
+        if (m_closeBtn) m_closeBtn->setVisible(false);
+        button(pill("X", 28, 28, false), 6, h - 6, [this] { this->onClose(nullptr); });
         return true;
     }
     void button(CCNode* face, float x, float y, std::function<void()> fn) {
@@ -770,19 +773,27 @@ class $modify(GJBaseGameLayer) {
         GJBaseGameLayer::toggleFlipped(on("no-mirror") ? false : flip, instant);
     }
 };
-class $modify(CCKeyboardDispatcher) {
-    bool dispatchKeyboardMSG(enumKeyCodes key, bool down, bool repeat, double time) {
-        if (down && !repeat) {
-            if (key == KEY_Tab) { Cerium::open(); return true; }
-            auto pl = PlayLayer::get();
-            if (key == KEY_R && on("r-restart") && pl && !pl->m_isPaused) pl->resetLevel();
-        }
-        return CCKeyboardDispatcher::dispatchKeyboardMSG(key, down, repeat, time);
-    }
-};
+// Windows hotkeys, checked once per frame
+static void pollKeys() {
+#ifdef GEODE_IS_WINDOWS
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    bool focused = pid == GetCurrentProcessId();
+    static bool tabWas = false, rWas = false;
+    bool tab = focused && (GetAsyncKeyState(VK_TAB) & 0x8000);
+    bool r = focused && (GetAsyncKeyState('R') & 0x8000);
+    if (tab && !tabWas) Cerium::open();
+    auto pl = PlayLayer::get();
+    if (r && !rWas && on("r-restart") && pl && !pl->m_isPaused) pl->resetLevel();
+    tabWas = tab;
+    rWas = r;
+#endif
+}
+
 class $modify(CCScheduler) {
     void update(float dt) {
         static float acc = 0; static int frameCount = 0;
+        pollKeys();
         s_time += dt; acc += dt; frameCount++;
         if (acc >= .5f) { s_fps = frameCount / acc; acc = 0; frameCount = 0; }
         if (PlayLayer::get()) {
