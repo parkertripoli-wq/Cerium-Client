@@ -1,7 +1,4 @@
-#define protected public
 #include <Geode/Geode.hpp>
-#include <Geode/modify/CCKeyboardDispatcher.hpp>
-#undef protected
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/GJGarageLayer.hpp>
 #include <Geode/modify/MenuLayer.hpp>
@@ -9,6 +6,7 @@
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 #include <Geode/ui/TextInput.hpp>
+#include <Geode/utils/Keyboard.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -1314,27 +1312,27 @@ class $modify(GJBaseGameLayer) {
         GJBaseGameLayer::toggleFlipped(flip, instant);
     }
 };
-class $modify(CCKeyboardDispatcher) {
-    bool dispatchKeyboardMSG(enumKeyCodes key, bool down, bool repeat, double ts) {
-        if (down && !repeat) {
-            if (s_rebind) {
-                if (key != KEY_Escape && key != KEY_None) {
-                    if (s_rebind == 1) Mod::get()->setSavedValue<int>("menu-key", (int)key);
-                    else Mod::get()->setSavedValue<int>("restart-key", (int)key);
-                }
-                s_rebind = 0;
-                queueInMainThread([] {
-                    if (Cerium::s_open) Cerium::s_open->rebuild();
-                });
-                return true;
+$execute {
+    KeyboardInputEvent().listen([](KeyboardInputData& data) {
+        if (data.action != KeyboardInputData::Action::Press) return ListenerResult::Propagate;
+        auto key = data.key;
+        if (s_rebind) {
+            if (key != KEY_Escape && key != KEY_None) {
+                if (s_rebind == 1) Mod::get()->setSavedValue<int>("menu-key", (int)key);
+                else Mod::get()->setSavedValue<int>("restart-key", (int)key);
             }
-            bool menuOpen = Cerium::s_open && Cerium::s_open->getParent();
-            if ((int)key == menuKey()) Cerium::open();
-            else if (!menuOpen && (int)key == restartKey() && on("r-restart")) {
-                auto pl = PlayLayer::get();
-                if (pl && !pl->m_isPaused) pl->resetLevel();
-            }
+            s_rebind = 0;
+            queueInMainThread([] {
+                if (Cerium::s_open) Cerium::s_open->rebuild();
+            });
+            return ListenerResult::Stop;
         }
-        return CCKeyboardDispatcher::dispatchKeyboardMSG(key, down, repeat, ts);
-    }
-};
+        bool menuOpen = Cerium::s_open && Cerium::s_open->getParent();
+        if ((int)key == menuKey()) Cerium::open();
+        else if (!menuOpen && (int)key == restartKey() && on("r-restart")) {
+            auto pl = PlayLayer::get();
+            if (pl && !pl->m_isPaused) pl->resetLevel();
+        }
+        return ListenerResult::Propagate;
+    }).leak();
+}
